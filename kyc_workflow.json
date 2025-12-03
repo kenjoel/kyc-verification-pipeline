@@ -1,0 +1,336 @@
+{
+  "name": "KYC Verification Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "kyc/start",
+        "responseMode": "lastNode",
+        "options": {
+          "binaryData": true
+        },
+        "httpMethod": "POST"
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        250,
+        300
+      ],
+      "id": "fb6a8150-1234-4567-89ab-cdef01234567",
+      "notes": "Receives POST request. Expects multipart/form-data with 'customer' JSON fields and 'data' binary file."
+    },
+    {
+      "parameters": {
+        "url": "={{$env[\"BACKEND_URL\"]}}/kyc/submit",
+        "method": "POST",
+        "sendBinaryData": true,
+        "binaryPropertyName": "data",
+        "options": {
+            "bodyContentType": "multipart-form-data"
+        },
+        "bodyParametersUi": {
+          "parameter": [
+            {
+              "name": "customer.full_name",
+              "value": "={{$node[\"Webhook\"].json[\"body\"][\"customer\"][\"full_name\"]}}"
+            },
+            {
+              "name": "customer.national_id",
+              "value": "={{$node[\"Webhook\"].json[\"body\"][\"customer\"][\"national_id\"]}}"
+            },
+            {
+              "name": "document_type",
+              "value": "={{$node[\"Webhook\"].json[\"body\"][\"document_type\"]}}"
+            }
+          ]
+        }
+      },
+      "name": "Submit to Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        450,
+        300
+      ],
+      "id": "a1b2c3d4-1234-4567-89ab-cdef01234567",
+      "notes": "Submits KYC data to FastAPI backend. Sends 'data' binary property as file."
+    },
+    {
+      "parameters": {
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "name": "Wait 20s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        650,
+        300
+      ],
+      "id": "e5f6g7h8-1234-4567-89ab-cdef01234567",
+      "notes": "Delays the workflow for polling."
+    },
+    {
+      "parameters": {
+        "url": "={{$env[\"BACKEND_URL\"]}}/kyc/status/{{$node[\"Submit to Backend\"].json[\"verification_id\"]}}",
+        "method": "GET",
+        "options": {}
+      },
+      "name": "Poll Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        850,
+        300
+      ],
+      "id": "i9j0k1l2-1234-4567-89ab-cdef01234567",
+      "notes": "Checks the status of the KYC verification."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"status\"]}}",
+              "operation": "notEqual",
+              "value2": "PENDING"
+            }
+          ]
+        }
+      },
+      "name": "Is Processing Complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1050,
+        300
+      ],
+      "id": "m3n4o5p6-1234-4567-89ab-cdef01234567",
+      "notes": "True if status != PENDING. False if PENDING (loops back)."
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "schema": "public",
+        "table": "kyc_results",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "verification_id": "={{$json[\"verification_id\"]}}",
+            "status": "={{$json[\"status\"]}}",
+            "national_id": "={{$json[\"national_id\"]}}",
+            "reason": "={{$json[\"rejection_reason\"]}}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "name": "Save to Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        1250,
+        300
+      ],
+      "id": "q7r8s9t0-1234-4567-89ab-cdef01234567",
+      "credentials": {
+        "postgres": {
+          "id": "postgres-creds-id",
+          "name": "My Postgres"
+        }
+      },
+      "notes": "Persists the final KYC result."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"status\"]}}",
+              "value2": "APPROVED"
+            }
+          ]
+        }
+      },
+      "name": "Decision: Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1450,
+        300
+      ],
+      "id": "u1v2w3x4-1234-4567-89ab-cdef01234567"
+    },
+    {
+      "parameters": {
+        "authentication": "header",
+        "headerParameters": {
+           "parameters": [
+               {
+                   "name": "Authorization",
+                   "value": "Bearer {{$env[\"SLACK_TOKEN\"]}}"
+               }
+           ]
+        },
+        "url": "https://slack.com/api/chat.postMessage",
+        "method": "POST",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersUi": {
+            "parameter": [
+                {
+                    "name": "channel",
+                    "value": "kyc-alerts"
+                },
+                {
+                    "name": "blocks",
+                    "value": "=[{\"type\": \"section\", \"text\": {\"type\": \"mrkdwn\", \"text\": \":white_check_mark: *KYC Approved* for Customer ID {{$json[\"national_id\"]}}\"}}]"
+                }
+            ]
+        }
+      },
+      "name": "Slack: Approved",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1700,
+        200
+      ],
+      "id": "y5z6a7b8-1234-4567-89ab-cdef01234567",
+      "notes": "Sends Block Kit approval notification."
+    },
+    {
+      "parameters": {
+        "authentication": "header",
+        "headerParameters": {
+           "parameters": [
+               {
+                   "name": "Authorization",
+                   "value": "Bearer {{$env[\"SLACK_TOKEN\"]}}"
+               }
+           ]
+        },
+        "url": "https://slack.com/api/chat.postMessage",
+        "method": "POST",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersUi": {
+            "parameter": [
+                {
+                    "name": "channel",
+                    "value": "kyc-alerts"
+                },
+                {
+                    "name": "blocks",
+                    "value": "=[{\"type\": \"section\", \"text\": {\"type\": \"mrkdwn\", \"text\": \":x: *KYC Rejected* for Customer ID {{$json[\"national_id\"]}}\"}}, {\"type\": \"section\", \"text\": {\"type\": \"mrkdwn\", \"text\": \"Reason: {{$json[\"rejection_reason\"]}}\"}}]"
+                }
+            ]
+        }
+      },
+      "name": "Slack: Rejected",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1700,
+        450
+      ],
+      "id": "c9d0e1f2-1234-4567-89ab-cdef01234567",
+      "notes": "Sends Block Kit rejection notification."
+    },
+    {
+      "parameters": {},
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        250,
+        600
+      ],
+      "id": "g3h4i5j6-1234-4567-89ab-cdef01234567",
+      "notes": "Catches any workflow errors."
+    },
+    {
+       "parameters": {
+        "authentication": "header",
+        "headerParameters": {
+           "parameters": [
+               {
+                   "name": "Authorization",
+                   "value": "Bearer {{$env[\"SLACK_TOKEN\"]}}"
+               }
+           ]
+        },
+        "url": "https://slack.com/api/chat.postMessage",
+        "method": "POST",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersUi": {
+            "parameter": [
+                {
+                    "name": "channel",
+                    "value": "kyc-alerts"
+                },
+                {
+                    "name": "text",
+                    "value": "=:warning: *Workflow Error*\nDetails: {{$json[\"message\"]}}"
+                }
+            ]
+        }
+      },
+      "name": "Slack: Error Handler",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        450,
+        600
+      ],
+      "id": "k7l8m9n0-1234-4567-89ab-cdef01234567",
+      "notes": "Notifies Slack of technical failures."
+    }
+  ],
+  "connections": {
+      "Webhook": {
+          "main": [
+              [ { "node": "Submit to Backend", "type": "main", "index": 0 } ]
+          ]
+      },
+      "Submit to Backend": {
+          "main": [
+              [ { "node": "Wait 20s", "type": "main", "index": 0 } ]
+          ]
+      },
+      "Wait 20s": {
+          "main": [
+              [ { "node": "Poll Status", "type": "main", "index": 0 } ]
+          ]
+      },
+      "Poll Status": {
+          "main": [
+              [ { "node": "Is Processing Complete?", "type": "main", "index": 0 } ]
+          ]
+      },
+      "Is Processing Complete?": {
+          "main": [
+              [ { "node": "Save to Postgres", "type": "main", "index": 0 } ],
+              [ { "node": "Wait 20s", "type": "main", "index": 0 } ]
+          ]
+      },
+      "Save to Postgres": {
+          "main": [
+              [ { "node": "Decision: Approved?", "type": "main", "index": 0 } ]
+          ]
+      },
+      "Decision: Approved?": {
+          "main": [
+              [ { "node": "Slack: Approved", "type": "main", "index": 0 } ],
+              [ { "node": "Slack: Rejected", "type": "main", "index": 0 } ]
+          ]
+      },
+      "Error Trigger": {
+          "main": [
+              [ { "node": "Slack: Error Handler", "type": "main", "index": 0 } ]
+          ]
+      }
+  }
+}

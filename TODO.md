@@ -1,0 +1,10 @@
+- [ ] Create `kyc_workflow.json` with the complete n8n workflow definition
+    - [ ] Configure Webhook Trigger
+    - [ ] Configure HTTP Request (Submit to Backend)
+    - [ ] Implement Polling Logic (Wait -> Check Status -> Loop)
+    - [ ] Configure PostgreSQL Node (Store Result)
+    - [ ] Configure Decision Logic (Switch/If)
+    - [ ] Configure Slack Notifications (Approved/Rejected) with Block Kit
+    - [ ] Configure Error Handling (Error Trigger -> Slack)
+- [ ] Ensure Environment Variables are used (`$BACKEND_URL`, `$SLACK_TOKEN`)
+- [ ] Provide a clean node-by-node explanation
